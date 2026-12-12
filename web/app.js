@@ -54,7 +54,8 @@
     return { i, r, p, l, alts, keys, key: keys[0] || '', ents: [] };
   });
   const ENTS = K.e.map(([h, d, ri, p], i) => {
-    const e = { i, h, d, ri, p, nh: norm(h), nd: null };
+    const nh = norm(h);
+    const e = { i, h, d, ri, p, nh, nw: nh.split(/[\s،,/]+/), nd: null };
     ROOTS[ri]?.ents.push(e);
     return e;
   });
@@ -137,14 +138,17 @@
     for (const e of ENTS) {
       if (!e.nh) continue;
       let s = -1;
-      const words = e.nh.split(/[\s،,/]+/);
+      const words = e.nw;
       if (words[0] === q) s = 0;
       else if (words.includes(q)) s = 1;
       else if (words.some((w) => w.startsWith(q))) s = 2;
       else if (e.nh.includes(q)) s = 3;
       if (s >= 0) scored.push([s, e]);
     }
-    scored.sort((a, b) => a[0] - b[0] || a[1].i - b[1].i);
+    // Kata biasa (akar 3–4 huruf) didahulukan berbanding nama khas yang berakar panjang
+    // (cth. «سلام» → سَلامٌ, bukan Ibn Sallam).
+    const nameRank = (e) => ((ROOTS[e.ri]?.alts[0]?.length ?? 0) > 4 ? 1 : 0);
+    scored.sort((a, b) => a[0] - b[0] || nameRank(a[1]) - nameRank(b[1]) || a[1].i - b[1].i);
     const inHead = new Set(scored.map(([, e]) => e.i));
     const inDef = [];
     if (q.length >= 2) for (const e of ENTS) if (!inHead.has(e.i) && ndOf(e).includes(q)) inDef.push(e);
@@ -181,13 +185,26 @@
       // Awalan biasa (مَفْعَل، تَفْعِيل، اِسْتِفْعَال…) jarang huruf akar pertama.
       if (first === 0 && w.length >= 4 && 'متاينس'.includes(w[0])) score += 2;
       // Akar yang memang mengandungi kata ini sebagai kata masukan.
-      if (r.ents.some((e) => e.nh.split(/[\s،,/]+/).includes(w))) score -= 20;
+      if (r.ents.some((e) => e.nw.includes(w))) score -= 20;
       out.push({ r, score });
     }
     out.sort((a, b) => a.score - b.score || b.r.ents.length - a.r.ents.length);
     const seen = new Set();
     return out.filter((x) => !seen.has(x.r.key) && seen.add(x.r.key)).slice(0, 6).map((x) => x.r);
   }
+
+  // ---------- Ikon (garis, 24×24) ----------
+  const ICON = {
+    search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+    kb: '<rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6.5 10h.01M10 10h.01M14 10h.01M17.5 10h.01M8 14h8"/>',
+    save: '<path d="M6.5 3.5h11v17l-5.5-4-5.5 4z"/>',
+    copy: '<rect x="8.5" y="8.5" width="11" height="12" rx="2"/><path d="M15.5 8.5v-3a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h2"/>',
+    scan: '<path d="M14 3.5h6.5V10M20.5 3.5 12 12M10 4.5H5.5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V14"/>',
+    again: '<path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/>',
+  };
+  const icon = (k) => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICON[k]}</svg>`;
+  const DOT = '<span class="dot" aria-hidden="true">·</span>';
+  const SEP = '<span class="sep" aria-hidden="true">/</span>';
 
   // ---------- Paparan ----------
   const main = $('#main');
@@ -206,51 +223,75 @@
     cur?.scrollIntoView({ inline: 'center', block: 'nearest', behavior: reduce ? 'auto' : 'smooth' });
   }
 
+  const kb = $('#kb');
+  function setKb(open) {
+    kb.hidden = !open;
+    for (const b of [$('#kbBtn'), $('#kbBtn2')]) b?.setAttribute('aria-pressed', String(open));
+  }
+  /** Papan kekunci duduk di bawah carian yang sedang dipakai: halaman judul atau kepala. */
+  function placeKb() {
+    const slot = $('#kbSlot');
+    const home = document.body.classList.contains('is-home');
+    if (home && slot) slot.replaceWith(kb);
+    else if (!home && kb.parentElement !== $('.hdr')) $('.hdr').insertBefore(kb, $('#strip'));
+  }
+
+  let titleDrawn = false;
   function viewHome() {
     setLetter(-1);
     const recent = S.recent.map((k) => ROOT_BY_KEY.get(k)).filter(Boolean).slice(0, 18);
     const nRoots = ROOTS.filter((r) => !r.r.startsWith('—')).length;
+    const anim = !titleDrawn && !reduce;
+    titleDrawn = true;
     main.innerHTML = `
-      <section class="cover">
-        <p class="cover-k">Larousse · 1989 · ALECSO</p>
+      <section class="title-page">
+        <p class="tp-k">Larousse ${DOT} 1989 ${DOT} ALECSO</p>
         <h1 class="sr-only">المعجم العربي الأساسي — Mukjam Asasi</h1>
-        ${penSVG([['المعجم'], ['العربي', 'red'], ['الأساسي']], 'cover-title', 120)}
-        <p class="cover-sub">Kamus Arab–Arab · <b>${fmt(nRoots)}</b> akar · <b>${fmt(ENTS.length)}</b> kata masukan</p>
-        <label class="cover-search">
-          <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-          <input id="q2" type="search" dir="rtl" lang="ar" autocomplete="off" spellcheck="false" placeholder="ابحث عن كلمة أو جذر" aria-label="Cari kata masukan atau akar (Arab)">
+        ${penSVG([['المعجم'], ['العربي', 'red'], ['الأساسي']], 'tp-title', 120, anim)}
+        <p class="tp-sub">Kamus Arab–Arab untuk penutur dan pelajar bahasa Arab</p>
+        <p class="tp-stat"><b>${fmt(nRoots)}</b> akar ${DOT} <b>${fmt(ENTS.length)}</b> kata masukan ${DOT} setiap entri dengan imbasan asalnya</p>
+        <div class="big-search" role="search">
+          ${icon('search')}
+          <input id="q2" type="search" dir="rtl" lang="ar" autocomplete="off" spellcheck="false" enterkeyhint="search" placeholder="ابحث عن كلمة أو جذر" aria-label="Cari kata masukan atau akar (Arab)">
           <kbd aria-hidden="true">/</kbd>
-        </label>
-        <p class="cover-try">cuba ${['كتب', 'مستشفى', 'استغفار', 'سلام', 'مفتاح'].map((w) => `<button type="button" data-try="${w}" lang="ar">${w}</button>`).join('')}</p>
+          <button class="ibtn" id="kbBtn2" type="button" aria-label="Papan kekunci Arab" aria-pressed="${!kb.hidden}" aria-controls="kb" title="Papan kekunci Arab">${icon('kb')}</button>
+        </div>
+        <div id="kbSlot"></div>
+        <p class="tp-try"><span>cuba</span>${['كتب', 'مستشفى', 'استغفار', 'سلام', 'مفتاح'].map((w) => `<button type="button" data-try="${w}" lang="ar">${w}</button>`).join('')}</p>
       </section>
-      <section class="spot" aria-live="polite"><div class="spot-k">Kata pilihan</div><div id="spot"></div></section>
+      <section class="spot" aria-labelledby="spotK">
+        <h2 class="spot-k" id="spotK">Kata pilihan<em>bertukar setiap hari</em></h2>
+        <div id="spot" aria-live="polite"></div>
+      </section>
       ${recent.length ? `<h2 class="label">Akar terakhir dilihat</h2><div class="recent">${recent.map((r) => `<a href="#akar/${r.i}" lang="ar">${esc(r.r)}</a>`).join('')}</div>` : ''}
-      <h2 class="label">Indeks huruf <span class="cnt">— setiap huruf dibuka mengikut akar</span></h2>
+      <h2 class="label">Indeks huruf <span class="cnt">— dibuka mengikut akar, seperti kamus bercetak</span></h2>
       <nav class="letters" aria-label="Indeks huruf">${LETTERS.map(([l, n], li) => {
         const real = byLetter[li].filter((r) => !r.r.startsWith('—'));
         const samp = [...real].sort((a, b) => b.ents.length - a.ents.length).slice(0, 3).map((r) => r.r).join(' · ');
-        return `<a href="#huruf/${li}"><b lang="ar">${l}</b><small>${n} · ${real.length} akar</small><span class="samp" lang="ar">${esc(samp)}</span></a>`;
+        return `<a href="#huruf/${li}"><b lang="ar">${l}</b><small>${n} · ${real.length} akar</small><span class="samp" lang="ar" aria-hidden="true">${esc(samp)}</span></a>`;
       }).join('')}</nav>
       <h2 class="label">Cara mencari</h2>
       <ol class="howto">
         <li><span>Taip kata, dengan atau tanpa baris: <span lang="ar">مكتبة</span> atau <span lang="ar">مَكْتَبَة</span>.</span></li>
         <li><span>Taip tiga huruf akar untuk melihat seluruh keluarga kata: <span lang="ar">كتب</span> → <span lang="ar">ك ت ب</span>.</span></li>
         <li><span>Dalam paparan akar, huruf akar ditanda merah dalam setiap kata terbitan.</span></li>
-        <li><span>Kekunci <kbd>/</kbd> untuk mencari, <kbd>↑</kbd><kbd>↓</kbd> <kbd>Enter</kbd> untuk memilih hasil, <kbd>←</kbd><kbd>→</kbd> untuk akar seterusnya/sebelumnya.</span></li>
+        <li><span>Kekunci <kbd>/</kbd> untuk mencari, <kbd>↑</kbd><kbd>↓</kbd> dan <kbd>Enter</kbd> untuk memilih hasil, <kbd>←</kbd><kbd>→</kbd> untuk akar seterusnya atau sebelumnya.</span></li>
       </ol>`;
-    document.title = 'Mukjam Asasi';
+    document.title = 'Mukjam Asasi — المعجم العربي الأساسي';
     fitPen(main);
     renderSpot(null);
+    placeKb();
     const q2 = $('#q2');
     q2.addEventListener('input', () => { qEl.value = q2.value; qEl.dispatchEvent(new Event('input')); });
     q2.addEventListener('keydown', (e) => { if (e.key === 'Enter') qEl.dispatchEvent(new Event('input')); });
+    $('#kbBtn2').addEventListener('click', () => setKb(kb.hidden));
     main.querySelectorAll('[data-try]').forEach((b) => b.addEventListener('click', () => { qEl.value = b.dataset.try; qEl.dispatchEvent(new Event('input')); }));
   }
 
   // ---------- Tajuk «lukisan pena» (SVG) ----------
-  function penSVG(parts, cls, size) {
+  function penSVG(parts, cls, size, anim) {
     const spans = parts.map(([t, c], i) => `${i ? '<tspan> </tspan>' : ''}<tspan${c ? ` class="${c}"` : ''}>${esc(t)}</tspan>`).join('');
-    return `<svg class="draw ${cls}" viewBox="-600 -${size} 1200 ${size * 2}" role="img" aria-hidden="true">
+    return `<svg class="draw${anim ? ' anim' : ''} ${cls}" viewBox="-600 -${size} 1200 ${size * 2}" role="img" aria-hidden="true">
       <text x="0" y="0" text-anchor="middle" dominant-baseline="central" direction="rtl" font-family="Amiri, serif" font-weight="700" font-size="${size}">${spans}</text></svg>`;
   }
   /** Muatkan viewBox SVG pada saiz teks sebenar (selepas fon dimuatkan). */
@@ -292,8 +333,8 @@
       <div class="spot-hw" lang="ar">${headwordHTML(e.h, r)}</div>
       <div class="spot-def def" lang="ar">${defHTML(e.d)}</div>
       <div class="spot-act">
-        <a href="#akar/${r.i}/${e.i}">Lihat seluruh keluarga akar <b lang="ar">${esc(r.r)}</b></a>
-        <button type="button" id="spotNext"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg>Kata lain</button>
+        <a href="#akar/${r.i}/${e.i}"><span>Lihat seluruh keluarga akar</span> <b lang="ar">${esc(r.r)}</b></a>
+        <button type="button" id="spotNext">${icon('again')}Kata lain</button>
       </div></div>`;
     $('#spotNext').addEventListener('click', () => renderSpot(1));
   }
@@ -305,10 +346,10 @@
     const pages = roots.length ? `${roots[0].p + 1}–${(byLetter[li + 1]?.[0]?.p ?? roots[roots.length - 1].p + 1)}` : '';
     setLetter(li);
     main.innerHTML = `
-      <nav class="crumbs"><a href="#">Indeks</a><span>›</span><span>Huruf ${LETTERS[li][1]}</span></nav>
+      <nav class="crumbs" aria-label="Laluan"><a href="#">Indeks</a>${SEP}<span>Huruf ${LETTERS[li][1]}</span></nav>
       <div class="l-head"><span class="big" lang="ar">${LETTERS[li][0]}</span>
-        <div><h1>Huruf ${LETTERS[li][1]}</h1><p>${fmt(real.length)} akar · ${fmt(ents)} kata masukan · halaman ${pages}</p></div></div>
-      <div class="root-list">${roots.map((r) => `<a href="#akar/${r.i}"><b lang="ar">${esc(rootLabel(r))}</b><small>${r.ents.length}</small></a>`).join('')}</div>`;
+        <div><h1>Huruf ${LETTERS[li][1]}</h1><p>${fmt(real.length)} akar ${DOT} ${fmt(ents)} kata masukan ${DOT} halaman ${pages}</p></div></div>
+      <div class="root-list">${roots.map((r) => `<a href="#akar/${r.i}"><b lang="ar">${esc(rootLabel(r))}</b><i aria-hidden="true"></i><small>${r.ents.length}</small></a>`).join('')}</div>`;
     document.title = `Huruf ${LETTERS[li][1]} · Mukjam Asasi`;
   }
 
@@ -346,11 +387,11 @@
     });
     const H = Math.round((RAD[1] + 70) * SY) + 30;
     const ringsSvg = rings[1].length ? `<ellipse class="ring" rx="${RAD[1]}" ry="${RAD[1] * SY}"/>` : '';
-    return `<svg class="constel" viewBox="-430 -${H} 860 ${H * 2}" aria-label="Keluarga kata akar ${esc(r.r)}">
+    return `<svg class="constel${reduce ? '' : ' anim'}" viewBox="-430 -${H} 860 ${H * 2}" aria-label="Keluarga kata akar ${esc(r.r)}">
       <ellipse class="ring" rx="${RAD[0]}" ry="${RAD[0] * SY}"/>${ringsSvg}
       ${out}
       <circle class="core2" r="122"/><circle class="core" r="104"/>
-      <g class="draw root-t"><text x="0" y="0" text-anchor="middle" dominant-baseline="central" direction="rtl" font-size="64">${esc(r.r)}</text></g>
+      <g class="draw${reduce ? '' : ' anim'} root-t"><text x="0" y="0" text-anchor="middle" dominant-baseline="central" direction="rtl" font-size="64">${esc(r.r)}</text></g>
     </svg>`;
   }
   const strip = (s) => s.replace(MARKS, '');
@@ -361,9 +402,9 @@
       ${e.h ? `<h2 class="hw" lang="ar">${headwordHTML(e.h, root)}</h2>` : ''}
       <div class="def" lang="ar">${defHTML(e.d)}</div>
       <div class="e-act">
-        <button data-save="${e.i}" class="${saved ? 'on' : ''}" aria-pressed="${saved}">${saved ? 'Disimpan' : 'Simpan'}</button>
-        <button data-copy="${e.i}">Salin</button>
-        <a href="${pdfHref(e.p)}" target="_blank" rel="noopener">Imbasan hlm ${e.p + 1} ↗</a>
+        <button type="button" data-save="${e.i}" class="${saved ? 'on' : ''}" aria-pressed="${saved}">${icon('save')}<span>${saved ? 'Disimpan' : 'Simpan'}</span></button>
+        <button type="button" data-copy="${e.i}">${icon('copy')}Salin</button>
+        <a href="${pdfHref(e.p)}" target="_blank" rel="noopener">${icon('scan')}Imbasan hlm ${e.p + 1}</a>
       </div></li>`;
   }
 
@@ -376,18 +417,18 @@
     const prev = ROOTS[ri - 1], next = ROOTS[ri + 1];
     const pages = [...new Set(r.ents.map((e) => e.p + 1))];
     main.innerHTML = `
-      <nav class="crumbs"><a href="#">Indeks</a><span>›</span><a href="#huruf/${r.l}">Huruf ${LETTERS[r.l][1]} <span lang="ar">${LETTERS[r.l][0]}</span></a><span>›</span><span lang="ar">${esc(rootLabel(r))}</span></nav>
+      <nav class="crumbs" aria-label="Laluan"><a href="#">Indeks</a>${SEP}<a href="#huruf/${r.l}">Huruf ${LETTERS[r.l][1]} <span lang="ar">${LETTERS[r.l][0]}</span></a>${SEP}<span lang="ar">${esc(rootLabel(r))}</span></nav>
       <header class="r-head">
         ${(() => { const c = r.r.startsWith('—') ? '' : constelHTML(r); return c ? `<h1 class="sr-only" lang="ar">${esc(rootLabel(r))}</h1>${c}` : `<h1 class="r-title-plain" lang="ar">${esc(rootLabel(r))}</h1>`; })()}
-        <p class="r-meta"><span>${r.ents.length} kata masukan</span><span>·</span>
-          <a href="${pdfHref(r.p)}" target="_blank" rel="noopener">Imbasan halaman ${pages.length > 1 ? `${pages[0]}–${pages[pages.length - 1]}` : r.p + 1} ↗</a></p>
+        <p class="r-meta"><span>${r.ents.length} kata masukan</span>${DOT}
+          <a href="${pdfHref(r.p)}" target="_blank" rel="noopener">Imbasan halaman ${pages.length > 1 ? `${pages[0]}–${pages[pages.length - 1]}` : r.p + 1}</a></p>
         <div class="r-nav">
-          ${next ? `<a href="#akar/${next.i}" rel="next" title="Akar seterusnya (←)">← <b lang="ar">${esc(rootLabel(next))}</b></a>` : '<span></span>'}
-          ${prev ? `<a href="#akar/${prev.i}" rel="prev" title="Akar sebelumnya (→)"><b lang="ar">${esc(rootLabel(prev))}</b> →</a>` : '<span></span>'}
+          ${next ? `<a href="#akar/${next.i}" rel="next" title="Akar seterusnya (←)" aria-label="Akar seterusnya: ${esc(rootLabel(next))}"><span aria-hidden="true">←</span> <b lang="ar">${esc(rootLabel(next))}</b></a>` : '<span></span>'}
+          ${prev ? `<a href="#akar/${prev.i}" rel="prev" title="Akar sebelumnya (→)" aria-label="Akar sebelumnya: ${esc(rootLabel(prev))}"><b lang="ar">${esc(rootLabel(prev))}</b> <span aria-hidden="true">→</span></a>` : '<span></span>'}
         </div>
-        ${r.r.startsWith('—') ? '' : `<div class="r-tools"><label class="toggle"><input type="checkbox" id="rmToggle" ${S.rootMarks ? 'checked' : ''}> Tanda huruf akar dalam setiap kata</label></div>`}
+        ${r.r.startsWith('—') ? '' : `<div class="r-tools"><label class="toggle"><input type="checkbox" role="switch" id="rmToggle" ${S.rootMarks ? 'checked' : ''}><span class="sw" aria-hidden="true"></span>Tanda huruf akar dalam setiap kata</label></div>`}
       </header>
-      <ol class="entries ${S.rootMarks ? '' : 'no-rl'}">${r.ents.map((e, k) => entryHTML(e, r, k)).join('')}</ol>`;
+      <ol class="entries${reduce ? '' : ' anim'}${S.rootMarks ? '' : ' no-rl'}">${r.ents.map((e, k) => entryHTML(e, r, k)).join('')}</ol>`;
     document.title = `${rootLabel(r)} · Mukjam Asasi`;
     // Interaksi buruj ↔ entri
     const svg = main.querySelector('.constel');
@@ -437,21 +478,21 @@
       return `<li><a class="hit" href="#akar/${e.ri}/${e.i}">
         <span class="h" lang="ar">${inDef ? esc(e.h) : mark(e.h, q)}</span>
         <span class="d" lang="ar">${inDef ? mark(d, q) : esc(d.slice(0, 200))}</span>
-        <span class="r"><b lang="ar">${esc(rootLabel(r))}</b>hlm ${e.p + 1}</span></a></li>`;
+        <span class="r"><b lang="ar">${esc(rootLabel(r))}</b><span>hlm ${e.p + 1}</span></span></a></li>`;
     };
     if (!roots.length && !guess.length && !heads.length && !defs.length) {
-      main.innerHTML = `<div class="none"><b lang="ar">${esc(raw.trim())}</b>Tiada padanan. Cuba akar kata (cth. <span lang="ar">كتب</span> bagi <span lang="ar">مكتبة</span>) atau ejaan tanpa baris.</div>`;
+      main.innerHTML = `<div class="none"><b lang="ar">${esc(raw.trim())}</b>Tiada padanan dalam kamus. Cuba akar katanya (cth. <span lang="ar">كتب</span> bagi <span lang="ar">مكتبة</span>) atau ejaan tanpa baris.</div>`;
       return;
     }
-    const top = heads[0] && heads[0].nh.split(/[\s،,/]+/).includes(q) ? heads[0] : null;
+    const top = heads[0] && heads[0].nw.includes(q) ? heads[0] : null;
     const topR = top && ROOTS[top.ri];
     main.innerHTML = `
-      <p class="res-sum"><b>${fmt(heads.length)}</b> kata masukan · <b>${fmt(roots.length)}</b> akar · <b>${fmt(defs.length)}</b> dalam takrif</p>
+      <p class="res-sum"><b>${fmt(heads.length)}</b> kata masukan ${DOT} <b>${fmt(roots.length)}</b> akar ${DOT} <b>${fmt(defs.length)}</b> dalam takrif</p>
       ${top ? `<a class="top" href="#akar/${top.ri}/${top.i}">
-        <div class="top-k">Padanan tepat</div>
-        <div class="top-hw" lang="ar">${headwordHTML(top.h, topR)}</div>
-        <div class="top-def" lang="ar">${esc(top.d.slice(0, 320))}</div>
-        <div class="top-r">dalam keluarga akar <b lang="ar">${esc(rootLabel(topR))}</b> · halaman ${top.p + 1} →</div></a>` : ''}
+        <div class="top-k"><span>Padanan tepat</span><span>halaman ${top.p + 1}</span></div>
+        <div class="top-hw${top.h.length > 22 ? ' long' : ''}" lang="ar">${headwordHTML(top.h, topR)}</div>
+        <div class="top-def" lang="ar">${defHTML(top.d.slice(0, 320))}</div>
+        <div class="top-r">Buka keluarga akar <b lang="ar">${esc(rootLabel(topR))}</b> <span class="arw" aria-hidden="true">→</span></div></a>` : ''}
       ${roots.length ? `<h2 class="label">Akar</h2><div class="roots-hit">${roots.map((r) => `<a href="#akar/${r.i}"><b lang="ar">${esc(r.r)}</b><small>${r.ents.length} kata</small></a>`).join('')}</div>` : ''}
       ${guess.length ? `<h2 class="label">Mungkin akar bagi <span lang="ar" class="cnt">${esc(raw.trim())}</span></h2><div class="roots-hit guess">${guess.map((r) => `<a href="#akar/${r.i}"><b lang="ar">${esc(r.r)}</b><small>${r.ents.length} kata</small></a>`).join('')}</div>` : ''}
       ${heads.length ? `<h2 class="label">Kata masukan <span class="cnt">${fmt(heads.length)}</span></h2>
@@ -467,8 +508,8 @@
   function viewSaved() {
     setLetter(-1);
     const list = ENTS.filter((e) => S.saved.has(entKey(e)));
-    main.innerHTML = `<nav class="crumbs"><a href="#">Indeks</a><span>›</span><span>Simpanan</span></nav>
-      <div class="l-head"><div><h1>Simpanan</h1><p>${list.length ? `${list.length} kata masukan` : 'Tekan «Simpan» pada mana-mana entri untuk menyimpannya di sini.'}</p></div></div>
+    main.innerHTML = `<nav class="crumbs" aria-label="Laluan"><a href="#">Indeks</a>${SEP}<span>Simpanan</span></nav>
+      <div class="l-head"><div><h1>Simpanan</h1><p>${list.length ? `${list.length} kata masukan, disimpan dalam pelayar ini sahaja` : 'Tekan «Simpan» pada mana-mana entri untuk menyimpannya di sini.'}</p></div></div>
       <ol class="entries">${list.map((e) => entryHTML(e, ROOTS[e.ri]).replace('<div class="e-act">', `<div class="e-act"><a href="#akar/${e.ri}/${e.i}">Akar <span lang="ar">${esc(rootLabel(ROOTS[e.ri]))}</span></a>`)).join('')}</ol>`;
     document.title = 'Simpanan · Mukjam Asasi';
   }
@@ -493,6 +534,7 @@
       else if (view === 'cari') { if (qEl.value !== (a || '')) qEl.value = a || ''; resLimit = { heads: 40, defs: 20 }; viewSearch(a || ''); window.scrollTo(0, 0); }
       else if (view === 'simpan') { viewSaved(); window.scrollTo(0, 0); }
       else { viewHome(); window.scrollTo(0, 0); }
+      placeKb();
       current = { view, arg: a };
     };
     swap(run);
@@ -550,19 +592,19 @@
     ['ش', 'س', 'ي', 'ب', 'ل', 'ا', 'ت', 'ن', 'م', 'ك', 'ط', 'ذ'],
     ['ء', 'أ', 'إ', 'آ', 'ؤ', 'ئ', 'ر', 'ى', 'ة', 'و', 'ز', 'ظ'],
   ];
-  const kb = $('#kb');
   kb.innerHTML = KB.map((r) => `<div class="kb-row">${r.map((k) => `<button class="key" type="button" data-k="${k}">${k}</button>`).join('')}</div>`).join('')
     + '<div class="kb-row fn"><button class="key f" type="button" data-k="clear">kosongkan</button><button class="key f" type="button" data-k=" ">ruang</button><button class="key f" type="button" data-k="back">⌫ padam</button></div>';
   kb.addEventListener('pointerdown', (e) => { if (e.target.closest('.key')) e.preventDefault(); });
   kb.addEventListener('click', (e) => {
     const k = e.target.closest('.key')?.dataset.k; if (k == null) return;
-    const s = qEl.selectionStart ?? qEl.value.length, en = qEl.selectionEnd ?? qEl.value.length;
-    if (k === 'clear') qEl.value = '';
-    else if (k === 'back') { if (s !== en) qEl.setRangeText('', s, en, 'end'); else if (s > 0) qEl.setRangeText('', s - 1, s, 'end'); }
-    else qEl.setRangeText(k, s, en, 'end');
-    qEl.dispatchEvent(new Event('input'));
+    const el = (document.body.classList.contains('is-home') && $('#q2')) || qEl;
+    const s = el.selectionStart ?? el.value.length, en = el.selectionEnd ?? el.value.length;
+    if (k === 'clear') el.value = '';
+    else if (k === 'back') { if (s !== en) el.setRangeText('', s, en, 'end'); else if (s > 0) el.setRangeText('', s - 1, s, 'end'); }
+    else el.setRangeText(k, s, en, 'end');
+    el.dispatchEvent(new Event('input'));
   });
-  $('#kbBtn').addEventListener('click', (e) => { kb.hidden = !kb.hidden; e.currentTarget.setAttribute('aria-pressed', String(!kb.hidden)); });
+  $('#kbBtn').addEventListener('click', () => setKb(kb.hidden));
 
   // ---------- Tindakan ----------
   let toastT;
@@ -586,8 +628,9 @@
     if (save) {
       const e = ENTS[+save.dataset.save];
       const on = toggleSave(e);
-      save.classList.toggle('on', on); save.setAttribute('aria-pressed', on); save.textContent = on ? 'Disimpan' : 'Simpan';
-      toast(on ? 'Disimpan' : 'Dibuang daripada simpanan', on ? null : { label: 'Batal', fn: () => { toggleSave(e); if (current.view === 'simpan') viewSaved(); else { save.classList.add('on'); save.textContent = 'Disimpan'; } } });
+      const setSave = (v) => { save.classList.toggle('on', v); save.setAttribute('aria-pressed', v); save.querySelector('span').textContent = v ? 'Disimpan' : 'Simpan'; };
+      setSave(on);
+      toast(on ? 'Disimpan' : 'Dibuang daripada simpanan', on ? null : { label: 'Batal', fn: () => { toggleSave(e); if (current.view === 'simpan') viewSaved(); else setSave(true); } });
       if (current.view === 'simpan' && !on) save.closest('.entry').remove();
       return;
     }
@@ -611,7 +654,7 @@
     const root = document.documentElement;
     if (S.theme === 'system') root.removeAttribute('data-theme'); else root.dataset.theme = S.theme;
     const dark = S.theme === 'dark' || (S.theme === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
-    $('meta[name="theme-color"]').content = dark ? '#14120F' : '#FAF7F0';
+    document.querySelectorAll('meta[name="theme-color"]').forEach((m) => { m.content = dark ? '#13120F' : '#F6F2E9'; });
     const b = $('#themeBtn');
     b.innerHTML = THEME_ICON[S.theme];
     b.title = { system: 'Tema: ikut sistem', light: 'Tema: cerah', dark: 'Tema: gelap' }[S.theme];
@@ -629,6 +672,17 @@
   $('#strip').innerHTML = lettersNav;
   applyTheme();
   syncSaved();
-  if (!ENTS.length) main.innerHTML = '<div class="none">Data kamus tidak dijumpai (data/kamus.js). Jalankan: node tools/bina_kamus.js</div>';
-  else route();
+  if (!ENTS.length) main.innerHTML = '<div class="none">Data kamus tidak dijumpai (data/kamus.js). Jalankan: node web/tools/bina_kamus_bersih.js</div>';
+  else {
+    route();
+    // Sediakan teks takrif yang dinormalkan sedikit demi sedikit semasa pelayar lapang,
+    // supaya carian pertama dalam takrif tidak tersekat.
+    const idle = window.requestIdleCallback || ((fn) => setTimeout(() => fn({ timeRemaining: () => 8 }), 60));
+    let wi = 0;
+    const warm = (dl) => {
+      while (wi < ENTS.length && dl.timeRemaining() > 2) for (const end = Math.min(ENTS.length, wi + 400); wi < end; wi++) ndOf(ENTS[wi]);
+      if (wi < ENTS.length) idle(warm);
+    };
+    idle(warm);
+  }
 })();
